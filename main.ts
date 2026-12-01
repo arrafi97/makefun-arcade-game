@@ -1,0 +1,138 @@
+// LENTERA — hand-in program (Node 22, standard library only).
+// Copies this repo's game/ and screenshots/ into the output directory and
+// writes dossier.json with the kit's vendored buildDossier, so the sealed
+// gate can re-derive the same dossier byte for byte. Outside the grader,
+// MAKEFUN_OUTPUT_DIR stands in for /output:
+//   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
+import { cpSync, existsSync, lstatSync, mkdirSync, openSync, closeSync, readSync, readdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  buildDossier,
+  DOSSIER_MAX_BYTES,
+  DOSSIER_MAX_IMAGES,
+  DossierError,
+  INDEX_HTML_MAX_BYTES,
+  type DossierCaps,
+} from './vendor/makefun-game.ts';
+
+const here = fileURLToPath(new URL('.', import.meta.url));
+const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
+
+const caps: DossierCaps = {
+  text_max_bytes: 163840,
+  screenshots: { max: 4, max_bytes: 262144 },
+  game_max_files: 993,
+  game_max_bytes: 50331648,
+  game_path_max_bytes: 1000,
+};
+
+function isDir(p) {
+  try {
+    return lstatSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function readDir(p) {
+  try {
+    return readdirSync(p, { withFileTypes: true });
+  } catch {
+    return null;
+  }
+}
+
+// Walk game/ the way buildDossier does and list everything it would refuse,
+// so a local run reports all problems at once instead of the first one.
+function findProblems(root) {
+  const problems = [];
+  const num = (v) => v.toLocaleString('en-US');
+  const gameDir = join(root, 'game');
+  if (!isDir(gameDir)) {
+    problems.push('game/ is missing or not a directory');
+  } else {
+    let entries = 0;
+    let bytes = 0;
+    let indexBytes = -1;
+    const stack = [''];
+    while (stack.length > 0) {
+      const rel = stack.pop();
+      const listing = readDir(rel === '' ? gameDir : join(gameDir, rel));
+      if (!listing) {
+        problems.push(`game/${rel === '' ? '' : rel + '/'} cannot be read`);
+        continue;
+      }
+      for (const e of listing) {
+        const relPath = rel === '' ? e.name : `${rel}/${e.name}`;
+        if (Buffer.byteLength(relPath) > caps.game_path_max_bytes) {
+          problems.push(`game/${relPath}: path is ${num(Buffer.byteLength(relPath))} bytes (max ${num(caps.game_path_max_bytes)})`);
+        }
+        entries++;
+        const full = join(gameDir, relPath);
+        const st = lstatSync(full);
+        if (st.isDirectory()) stack.push(relPath);
+        else if (st.isFile()) {
+          bytes += st.size;
+          if (relPath === 'index.html') indexBytes = st.size;
+        } else {
+          problems.push(`game/${relPath} is a link or special file (plain files only)`);
+        }
+      }
+    }
+    if (entries > caps.game_max_files) problems.push(`game/ has ${num(entries)} entries (max ${num(caps.game_max_files)})`);
+    if (bytes > caps.game_max_bytes) problems.push(`game/ files total ${num(bytes)} bytes (max ${num(caps.game_max_bytes)})`);
+    if (indexBytes === -1) problems.push('game/index.html is missing');
+    else if (indexBytes > INDEX_HTML_MAX_BYTES) problems.push(`game/index.html is ${num(indexBytes)} bytes (max ${num(INDEX_HTML_MAX_BYTES)})`);
+  }
+  const shotsDir = join(root, 'screenshots');
+  if (!isDir(shotsDir)) {
+    problems.push('screenshots/ is missing or not a directory');
+  } else {
+    const listing = readDir(shotsDir) ?? [];
+    const shots = listing.filter((e) => e.isFile() && !e.name.startsWith('.')).map((e) => e.name).sort();
+    if (shots.length === 0) problems.push('screenshots/ holds no image');
+    if (shots.length > Math.min(caps.screenshots.max, DOSSIER_MAX_IMAGES)) {
+      problems.push(`screenshots/ has ${shots.length} files (max ${Math.min(caps.screenshots.max, DOSSIER_MAX_IMAGES)})`);
+    }
+    const pngMagic = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    for (const name of shots) {
+      if (!/^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$/.test(name)) problems.push(`screenshots/${name}: bad name (letters, digits, . _ -)`);
+      const full = join(shotsDir, name);
+      const size = lstatSync(full).size;
+      if (size > Math.min(caps.screenshots.max_bytes, DOSSIER_MAX_BYTES)) {
+        problems.push(`screenshots/${name} is ${num(size)} bytes (max ${num(Math.min(caps.screenshots.max_bytes, DOSSIER_MAX_BYTES))})`);
+      }
+      const head = Buffer.alloc(8);
+      const fd = openSync(full, 'r');
+      try {
+        readSync(fd, head, 0, 8, 0);
+      } finally {
+        closeSync(fd);
+      }
+      const isPng = head.equals(pngMagic);
+      const isJpeg = head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff;
+      if (!isPng && !isJpeg) problems.push(`screenshots/${name} is neither PNG nor JPEG`);
+    }
+  }
+  return problems;
+}
+
+mkdirSync(out, { recursive: true });
+cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });
+mkdirSync(join(out, 'screenshots'), { recursive: true });
+if (existsSync(join(here, 'screenshots'))) {
+  cpSync(join(here, 'screenshots'), join(out, 'screenshots'), { recursive: true });
+}
+
+try {
+  writeFileSync(join(out, 'dossier.json'), buildDossier(out, caps));
+} catch (err) {
+  if (!(err instanceof DossierError)) throw err;
+  const problems = findProblems(out);
+  const lines = ['main.ts: no dossier.json written: buildDossier refuses this entry.'];
+  for (const p of problems) lines.push(`  - ${p}`);
+  lines.push(`(buildDossier stopped at the first it met: ${err.message})`);
+  console.error(lines.join('\n'));
+  process.exitCode = 1;
+}
