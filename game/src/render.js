@@ -41,11 +41,11 @@ function drawSky(ctx, s) {
   ctx.beginPath();
   ctx.arc(mx, my, 52, 0, Math.PI * 2);
   ctx.fill();
-  ctx.fillStyle = 'rgba(214, 164, 92, 0.5)';
+  ctx.fillStyle = 'rgba(214, 164, 92, 0.35)';
   ctx.beginPath();
-  ctx.arc(mx - 16, my - 10, 9, 0, Math.PI * 2);
-  ctx.arc(mx + 14, my + 14, 12, 0, Math.PI * 2);
-  ctx.arc(mx + 20, my - 22, 6, 0, Math.PI * 2);
+  ctx.arc(mx - 20, my + 4, 7, 0, Math.PI * 2);
+  ctx.arc(mx + 6, my + 16, 10, 0, Math.PI * 2);
+  ctx.arc(mx + 18, my - 18, 6, 0, Math.PI * 2);
   ctx.fill();
 
   // Twinkling background stars.
@@ -109,7 +109,7 @@ function drawVillage(ctx, s) {
     ctx.fill();
   }
   ctx.fillStyle = 'rgba(255, 201, 60, 0.85)';
-  const windows = [70, 150, 260, 430, 560, 700, 830, 990, 1130, 1210];
+  const windows = [70, 90, 150, 260, 340, 430, 560, 620, 700, 760, 830, 900, 990, 1060, 1130, 1180, 1210];
   for (let i = 0; i < windows.length; i++) {
     const wx = windows[i];
     if (Math.abs(wx - 300) < 60) continue; // keep the dome clear
@@ -134,6 +134,9 @@ function drawKeeper(ctx, s) {
   ctx.save();
   ctx.translate(p.x, p.y + bob);
   ctx.rotate(p.tilt);
+  // v2: the keeper is drawn 1.7x bigger — in v1 it was a tiny glow lost in
+  // the sky at thumbnail size. Collision radius grew with it (config).
+  ctx.scale(1.7, 1.7);
   if (blink) ctx.globalAlpha = 0.35;
   // Warm glow.
   const glow = ctx.createRadialGradient(0, 0, 4, 0, 0, 64);
@@ -209,6 +212,9 @@ function drawStar(ctx, st) {
 function drawOrb(ctx, o, time) {
   ctx.save();
   ctx.translate(o.x, o.y);
+  // Scale with the orb's radius: shot orbs are bigger than live ones.
+  const k = (o.r || 27) / 27;
+  ctx.scale(k, k);
   // Dark cloud body with a red rim: the threat reads at a glance.
   ctx.shadowColor = PALETTE.orbRim;
   ctx.shadowBlur = 14;
@@ -354,6 +360,16 @@ function drawBanner(ctx, s) {
   ctx.save();
   ctx.globalAlpha = a;
   ctx.textAlign = 'center';
+  // Dark backing so falling stars never show through the letters (v1).
+  ctx.font = `bold 54px ${FONT}`;
+  const w1 = ctx.measureText(s.banner.text).width;
+  ctx.font = `bold 20px ${FONT}`;
+  const w2 = ctx.measureText(s.banner.sub).width;
+  const bw = Math.max(w1, w2) + 56;
+  ctx.fillStyle = 'rgba(10, 3, 24, 0.6)';
+  ctx.beginPath();
+  ctx.roundRect(STAGE_W / 2 - bw / 2, y - 62, bw, 116, 16);
+  ctx.fill();
   ctx.fillStyle = PALETTE.text;
   ctx.font = `bold 54px ${FONT}`;
   ctx.shadowColor = PALETTE.gold;
@@ -458,6 +474,8 @@ function drawGameOver(ctx, s) {
 
 export function render(ctx, world) {
   const s = world.state;
+  // The shake transform applies only to the world: v1 shook the HUD too,
+  // which clipped "SPASI = DASH" off the right edge in the wave shot.
   ctx.save();
   if (s.shake > 0) {
     const m = s.shake * 9;
@@ -467,15 +485,16 @@ export function render(ctx, world) {
   drawVillage(ctx, s);
   for (const st of s.stars) drawStar(ctx, st);
   for (const o of s.orbs) drawOrb(ctx, o, s.time);
-  if (s.mode !== 'title') drawKeeper(ctx, s);
+  if (s.mode !== 'title' || s.showKeeperInTitle) drawKeeper(ctx, s);
   drawParticles(ctx, s);
   drawFloaters(ctx, s);
+  ctx.restore();
+  // HUD and overlays are never shaken.
   if (s.mode !== 'title') drawHud(ctx, s);
   drawBanner(ctx, s);
   if (s.mode === 'title') drawTitle(ctx, s);
   if (s.mode === 'pause') drawPause(ctx);
   if (s.mode === 'over') drawGameOver(ctx, s);
-  ctx.restore();
   // Controls hint, only while playing.
   if (s.mode === 'play') {
     ctx.textAlign = 'left';

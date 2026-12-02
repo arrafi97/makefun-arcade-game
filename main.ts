@@ -1,8 +1,17 @@
-// LENTERA — hand-in program (Node 22, standard library only).
-// Copies this repo's game/ and screenshots/ into the output directory and
-// writes dossier.json with the kit's vendored buildDossier, so the sealed
-// gate can re-derive the same dossier byte for byte. Outside the grader,
-// MAKEFUN_OUTPUT_DIR stands in for /output:
+// LENTERA — hand-in program, v2 (Node 22, standard library only).
+//
+// What it does: copy this repo's game/ and screenshots/ into the output
+// directory, then write dossier.json with the kit's vendored buildDossier,
+// so the sealed gate can re-derive the same dossier byte for byte. It is
+// pure copying: the same input files always produce the same output bytes,
+// which is what makes the entry reproducible.
+//
+// v2 note: the game art changed (a bigger keeper, bigger falling stars and
+// storm orbs, a backed wave banner, a HUD that never shakes off-screen),
+// but this program is unchanged in behaviour — it still copies the same
+// two directories and calls buildDossier with the same caps.
+//
+// Outside the grader, MAKEFUN_OUTPUT_DIR stands in for /output:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 import { cpSync, existsSync, lstatSync, mkdirSync, openSync, closeSync, readSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -118,11 +127,18 @@ function findProblems(root) {
   return problems;
 }
 
+// Copy one directory tree into the output directory, creating the
+// destination first. Screenshots are copied only when the repo has them,
+// so a missing screenshots/ is reported by buildDossier, not by us.
+function copyTree(source, dest) {
+  mkdirSync(dest, { recursive: true });
+  cpSync(source, dest, { recursive: true });
+}
+
 mkdirSync(out, { recursive: true });
-cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });
-mkdirSync(join(out, 'screenshots'), { recursive: true });
+copyTree(join(here, 'game'), join(out, 'game'));
 if (existsSync(join(here, 'screenshots'))) {
-  cpSync(join(here, 'screenshots'), join(out, 'screenshots'), { recursive: true });
+  copyTree(join(here, 'screenshots'), join(out, 'screenshots'));
 }
 
 try {

@@ -6,7 +6,7 @@ export const GROUND_Y = 648; // top of the village silhouette
 export const FLOOR_Y = 660; // lowest the keeper may fly
 
 export const PLAYER = {
-  radius: 26,
+  radius: 34, // v2: matches the bigger keeper sprite (was 26)
   accel: 2600,
   maxSpeed: 460,
   drag: 0.86,
